@@ -52,17 +52,6 @@ func (q *Queries) DeleteUrl(ctx context.Context, shortCode string) error {
 	return err
 }
 
-const getNextUrlId = `-- name: GetNextUrlId :one
-SELECT nextval('short_urls_id_seq')
-`
-
-func (q *Queries) GetNextUrlId(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, getNextUrlId)
-	var nextval int64
-	err := row.Scan(&nextval)
-	return nextval, err
-}
-
 const getUrlByCode = `-- name: GetUrlByCode :one
 SELECT id, short_code, long_url, created_at, expires_at, click_count FROM short_urls
 WHERE short_code = $1 LIMIT 1

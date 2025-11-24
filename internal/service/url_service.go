@@ -8,15 +8,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nikosbaltas/url-shortener/internal/database"
 	appErrors "github.com/nikosbaltas/url-shortener/internal/errors"
+	"github.com/nikosbaltas/url-shortener/internal/snowflake"
 	"github.com/nikosbaltas/url-shortener/internal/utils"
 )
 
 type URLService struct {
-	db *database.Queries
+	db        *database.Queries
+	snowflake *snowflake.Generator
 }
 
-func NewURLService(db *database.Queries) *URLService {
-	return &URLService{db: db}
+func NewURLService(db *database.Queries, sf *snowflake.Generator) *URLService {
+	return &URLService{db: db, snowflake: sf}
 }
 
 func (s *URLService) ListURLs(ctx context.Context, params database.ListUrlsParams) ([]database.ShortUrl, error) {
@@ -32,7 +34,7 @@ func (s *URLService) ListURLs(ctx context.Context, params database.ListUrlsParam
 }
 
 func (s *URLService) ShortenURL(ctx context.Context, longURL string) (database.ShortUrl, error) {
-	id, err := s.db.GetNextUrlId(ctx)
+	id, err := s.snowflake.Generate()
 	if err != nil {
 		return database.ShortUrl{}, appErrors.NewDatabaseError("Failed to generate URL ID", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/nikosbaltas/url-shortener/internal/database"
 	"github.com/nikosbaltas/url-shortener/internal/handler"
 	"github.com/nikosbaltas/url-shortener/internal/service"
+	"github.com/nikosbaltas/url-shortener/internal/snowflake"
 )
 
 func main() {
@@ -37,8 +38,14 @@ func main() {
 	}
 	log.Println("Succesfully connected to database")
 
+	sf, err := snowflake.NewGenerator(cfg.NodeId)
+	if err != nil {
+		log.Fatal("cannot create snowflake generator", err)
+	}
+	log.Println("Snowflake generator initialized")
+
 	store := database.New(connPool)
-	urlService := service.NewURLService(store)
+	urlService := service.NewURLService(store, sf)
 	urlHandler := handler.NewURLHandler(urlService)
 
 	gin.SetMode(cfg.GinMode)

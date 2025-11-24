@@ -29,5 +29,3 @@ ORDER BY created_at DESC
 LIMIT $1 OFFSET $2;
 
 
--- name: GetNextUrlId :one
-SELECT nextval('short_urls_id_seq');
