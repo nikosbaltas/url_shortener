@@ -2,11 +2,12 @@ package service
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nikosbaltas/url-shortener/internal/database"
+	appErrors "github.com/nikosbaltas/url-shortener/internal/errors"
 	"github.com/nikosbaltas/url-shortener/internal/utils"
 )
 
@@ -21,7 +22,7 @@ func NewURLService(db *database.Queries) *URLService {
 func (s *URLService) ListURLs(ctx context.Context, params database.ListUrlsParams) ([]database.ShortUrl, error) {
 	urls, err := s.db.ListUrls(ctx, params)
 	if err != nil {
-		return nil, err
+		return nil, appErrors.NewDatabaseError("Failed to list URLs", err)
 	}
 	if urls == nil {
 		return []database.ShortUrl{}, nil
@@ -33,7 +34,7 @@ func (s *URLService) ListURLs(ctx context.Context, params database.ListUrlsParam
 func (s *URLService) ShortenURL(ctx context.Context, longURL string) (database.ShortUrl, error) {
 	id, err := s.db.GetNextUrlId(ctx)
 	if err != nil {
-		return database.ShortUrl{}, err
+		return database.ShortUrl{}, appErrors.NewDatabaseError("Failed to generate URL ID", err)
 	}
 
 	shortCode := utils.ToBase62(id)
@@ -48,7 +49,7 @@ func (s *URLService) ShortenURL(ctx context.Context, longURL string) (database.S
 	})
 
 	if err != nil {
-		return database.ShortUrl{}, err
+		return database.ShortUrl{}, appErrors.NewDatabaseError("Failed to create short URL", err)
 	}
 
 	return shortenedObj, nil
@@ -57,11 +58,14 @@ func (s *URLService) ShortenURL(ctx context.Context, longURL string) (database.S
 func (s *URLService) GetLongURL(ctx context.Context, shortCode string) (database.ShortUrl, error) {
 	obj, err := s.db.GetUrlByCode(ctx, shortCode)
 	if err != nil {
-		return database.ShortUrl{}, err
+		if err == pgx.ErrNoRows {
+			return database.ShortUrl{}, appErrors.NewNotFoundError("Short URL not found")
+		}
+		return database.ShortUrl{}, appErrors.NewDatabaseError("Failed to retrieve URL", err)
 	}
 
 	if obj.ExpiresAt.Time.Before(time.Now()) {
-		return database.ShortUrl{}, errors.New("URL has expired")
+		return database.ShortUrl{}, appErrors.NewExpiredError("This short URL has expired")
 	}
 
 	return obj, nil
@@ -71,7 +75,7 @@ func (s *URLService) IncrementClickCount(ctx context.Context, shortCode string) 
 	err := s.db.IncrementClickCount(ctx, shortCode)
 
 	if err != nil {
-		return err
+		return appErrors.NewDatabaseError("Failed to increment click count", err)
 	}
 
 	return nil
@@ -80,7 +84,7 @@ func (s *URLService) IncrementClickCount(ctx context.Context, shortCode string) 
 func (s *URLService) DeleteURL(ctx context.Context, shortCode string) error {
 	err := s.db.DeleteUrl(ctx, shortCode)
 	if err != nil {
-		return err
+		return appErrors.NewDatabaseError("Failed to delete URL", err)
 	}
 	return nil
 }

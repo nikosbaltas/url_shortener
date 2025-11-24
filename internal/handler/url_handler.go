@@ -36,32 +36,39 @@ func (h *URLHandler) ListURLs(ctx *gin.Context) {
 		Offset: 0,
 	})
 	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondWithError(ctx, err)
 		return
 	}
 
-	ctx.JSON(http.StatusOK, urls)
+	respondWithSuccess(ctx, http.StatusOK, urls)
 }
 
 func (h *URLHandler) CreateShortURL(ctx *gin.Context) {
 	var req CreateURLRequest
 
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		ctx.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: ErrorDetail{
+				Code:    "INVALID_INPUT",
+				Message: err.Error(),
+			},
+		})
 		return
 	}
 
 	url, err := h.service.ShortenURL(ctx.Request.Context(), req.LongURL)
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondWithError(ctx, err)
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, gin.H{
-		"short_url":  "http://localhost:8000/" + url.ShortCode,
-		"long_url":   url.LongUrl,
-		"expires_at": url.ExpiresAt,
-	})
+	response := ShortURLResponse{
+		ShortURL:  "http://localhost:8000/" + url.ShortCode,
+		LongURL:   url.LongUrl,
+		ExpiresAt: url.ExpiresAt.Time,
+	}
+
+	respondWithSuccess(ctx, http.StatusCreated, response)
 }
 
 func (h *URLHandler) RedirectToURL(ctx *gin.Context) {
@@ -69,9 +76,14 @@ func (h *URLHandler) RedirectToURL(ctx *gin.Context) {
 
 	url, err := h.service.GetLongURL(ctx.Request.Context(), code)
 	if err != nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "URL not found"})
+		respondWithError(ctx, err)
 		return
 	}
+
+	// Increment click count asynchronously (don't block redirect)
+	go func() {
+		_ = h.service.IncrementClickCount(ctx.Request.Context(), code)
+	}()
 
 	ctx.Redirect(http.StatusFound, url.LongUrl)
 }
@@ -81,8 +93,9 @@ func (h *URLHandler) DeleteURL(ctx *gin.Context) {
 
 	err := h.service.DeleteURL(ctx.Request.Context(), code)
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err})
+		respondWithError(ctx, err)
 		return
 	}
-	ctx.JSON(http.StatusAccepted, gin.H{"success": "Shortened URL deleted"})
+
+	respondWithSuccess(ctx, http.StatusOK, gin.H{"message": "Shortened URL deleted successfully"})
 }
