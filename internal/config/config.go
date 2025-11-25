@@ -7,6 +7,7 @@ type Config struct {
 	ServerPort string `mapstructure:"SERVER_PORT"`
 	GinMode    string `mapstructure:"GIN_MODE"`
 	NodeId     int64  `mapstructure:"NODE_ID"`
+	BaseURL    string `mapstructure:"BASE_URL"`
 }
 
 func LoadConfig(path string) (config Config, err error) {

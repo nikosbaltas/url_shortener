@@ -46,7 +46,7 @@ func main() {
 
 	store := database.New(connPool)
 	urlService := service.NewURLService(store, sf)
-	urlHandler := handler.NewURLHandler(urlService)
+	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL)
 
 	gin.SetMode(cfg.GinMode)
 	r := gin.Default()

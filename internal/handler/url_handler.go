@@ -11,6 +11,7 @@ import (
 
 type URLHandler struct {
 	service *service.URLService
+	baseURL string
 }
 
 type CreateURLRequest struct {
@@ -18,8 +19,8 @@ type CreateURLRequest struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-func NewURLHandler(service *service.URLService) *URLHandler {
-	return &URLHandler{service: service}
+func NewURLHandler(service *service.URLService, baseURL string) *URLHandler {
+	return &URLHandler{service: service, baseURL: baseURL}
 }
 
 func (h *URLHandler) RegisterRoutes(r *gin.Engine) {
@@ -63,7 +64,7 @@ func (h *URLHandler) CreateShortURL(ctx *gin.Context) {
 	}
 
 	response := ShortURLResponse{
-		ShortURL:  "http://localhost:8000/" + url.ShortCode,
+		ShortURL:  h.baseURL + url.ShortCode,
 		LongURL:   url.LongUrl,
 		ExpiresAt: url.ExpiresAt.Time,
 	}
