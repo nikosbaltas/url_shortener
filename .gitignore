@@ -43,7 +43,11 @@ build/
 # Logs
 *.log
 logs/
+build-errors.log
 
 # Temporary files
 tmp/
 temp/
+
+# Air coverage
+coverage.out

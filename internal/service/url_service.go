@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/nikosbaltas/url-shortener/internal/cache"
 	"github.com/nikosbaltas/url-shortener/internal/database"
 	appErrors "github.com/nikosbaltas/url-shortener/internal/errors"
 	"github.com/nikosbaltas/url-shortener/internal/snowflake"
@@ -15,10 +17,11 @@ import (
 type URLService struct {
 	db        *database.Queries
 	snowflake *snowflake.Generator
+	cache     *cache.RedisClient
 }
 
-func NewURLService(db *database.Queries, sf *snowflake.Generator) *URLService {
-	return &URLService{db: db, snowflake: sf}
+func NewURLService(db *database.Queries, sf *snowflake.Generator, cache *cache.RedisClient) *URLService {
+	return &URLService{db: db, snowflake: sf, cache: cache}
 }
 
 func (s *URLService) ListURLs(ctx context.Context, params database.ListUrlsParams) ([]database.ShortUrl, error) {
@@ -54,10 +57,44 @@ func (s *URLService) ShortenURL(ctx context.Context, longURL string) (database.S
 		return database.ShortUrl{}, appErrors.NewDatabaseError("Failed to create short URL", err)
 	}
 
+	// Cache the newly created URL
+	partialShortUrl := cache.PartialShortUrl{
+		ShortCode: shortenedObj.ShortCode,
+		LongUrl:   shortenedObj.LongUrl,
+		ExpiresAt: shortenedObj.ExpiresAt.Time,
+	}
+
+	if cacheErr := s.cache.SetPartialURL(ctx, partialShortUrl); cacheErr != nil {
+		log.Printf("[WARN] Failed to cache shortened URL (shortCode=%s): %v", shortenedObj.ShortCode, cacheErr)
+	}
+
 	return shortenedObj, nil
 }
 
 func (s *URLService) GetLongURL(ctx context.Context, shortCode string) (database.ShortUrl, error) {
+	// Try cache first
+	cachedURL, cacheErr := s.cache.GetPartialURL(ctx, shortCode)
+	if cacheErr != nil {
+		log.Printf("[WARN] Cache lookup failed (shortCode=%s): %v", shortCode, cacheErr)
+	}
+
+	if cachedURL.ShortCode != "" {
+		// Check for expiration
+		if cachedURL.ExpiresAt.Before(time.Now()) {
+			return database.ShortUrl{}, appErrors.NewExpiredError("This short url has expired")
+		}
+
+		return database.ShortUrl{
+			ShortCode: cachedURL.ShortCode,
+			LongUrl:   cachedURL.LongUrl,
+			ExpiresAt: pgtype.Timestamptz{
+				Time:  cachedURL.ExpiresAt,
+				Valid: true,
+			},
+		}, nil
+	}
+
+	// Cache miss - query database
 	obj, err := s.db.GetUrlByCode(ctx, shortCode)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -68,6 +105,17 @@ func (s *URLService) GetLongURL(ctx context.Context, shortCode string) (database
 
 	if obj.ExpiresAt.Time.Before(time.Now()) {
 		return database.ShortUrl{}, appErrors.NewExpiredError("This short URL has expired")
+	}
+
+	// Cache the database result for next time
+	partialURL := cache.PartialShortUrl{
+		ShortCode: obj.ShortCode,
+		LongUrl:   obj.LongUrl,
+		ExpiresAt: obj.ExpiresAt.Time,
+	}
+
+	if cacheErr := s.cache.SetPartialURL(ctx, partialURL); cacheErr != nil {
+		log.Printf("[WARN] Failed to cache URL (shortCode=%s): %v", shortCode, cacheErr)
 	}
 
 	return obj, nil
@@ -88,5 +136,11 @@ func (s *URLService) DeleteURL(ctx context.Context, shortCode string) error {
 	if err != nil {
 		return appErrors.NewDatabaseError("Failed to delete URL", err)
 	}
+
+	// Invalidate cache
+	if _, cacheErr := s.cache.DeleteURL(ctx, shortCode); cacheErr != nil {
+		log.Printf("[WARN] Failed to invalidate cache (shortCode=%s): %v", shortCode, cacheErr)
+	}
+
 	return nil
 }
