@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nikosbaltas/url-shortener/internal/cache"
 	"github.com/nikosbaltas/url-shortener/internal/config"
 	"github.com/nikosbaltas/url-shortener/internal/database"
 	"github.com/nikosbaltas/url-shortener/internal/handler"
@@ -38,6 +39,20 @@ func main() {
 	}
 	log.Println("Succesfully connected to database")
 
+	redisContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	redisClient := cache.NewRedisClient(cache.Config{
+		Addr:     cfg.RedisAddr,
+		Password: cfg.RedisPassword,
+		DB:       cfg.RedisDB,
+	})
+
+	defer redisClient.Close()
+
+	if err := redisClient.Ping(redisContext); err != nil {
+		log.Fatal("cannot ping redis", err)
+	}
+	log.Println("Succesfully initialized redis client")
+
 	sf, err := snowflake.NewGenerator(cfg.NodeId)
 	if err != nil {
 		log.Fatal("cannot create snowflake generator", err)
@@ -45,7 +60,7 @@ func main() {
 	log.Println("Snowflake generator initialized")
 
 	store := database.New(connPool)
-	urlService := service.NewURLService(store, sf)
+	urlService := service.NewURLService(store, sf, redisClient)
 	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL)
 
 	gin.SetMode(cfg.GinMode)
