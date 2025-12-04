@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -83,7 +84,9 @@ func (h *URLHandler) RedirectToURL(ctx *gin.Context) {
 
 	// Increment click count asynchronously (don't block redirect)
 	go func() {
-		_ = h.service.IncrementClickCount(ctx.Request.Context(), code)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = h.service.IncrementClickCount(bgCtx, code)
 	}()
 
 	ctx.Redirect(http.StatusFound, url.LongUrl)
