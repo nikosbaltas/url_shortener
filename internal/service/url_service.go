@@ -121,6 +121,20 @@ func (s *URLService) GetLongURL(ctx context.Context, shortCode string) (database
 	return obj, nil
 }
 
+func (s *URLService) GetURLInfo(ctx context.Context, shortCode string) (database.ShortUrl, error) {
+	urlInfo, err := s.db.GetUrlByCode(ctx, shortCode)
+
+	if err == pgx.ErrNoRows {
+		return database.ShortUrl{}, appErrors.NewNotFoundError("Short URL not found")
+	}
+
+	if err != nil {
+		return database.ShortUrl{}, appErrors.NewDatabaseError("failed to retrieve url information", err)
+	}
+
+	return urlInfo, nil
+}
+
 func (s *URLService) IncrementClickCount(ctx context.Context, shortCode string) error {
 	err := s.db.IncrementClickCount(ctx, shortCode)
 

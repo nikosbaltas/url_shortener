@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -26,10 +27,25 @@ func NewURLHandler(service *service.URLService, baseURL string) *URLHandler {
 
 func (h *URLHandler) RegisterRoutes(r *gin.Engine) {
 	r.GET("/urls", h.ListURLs)
-	// Add more routes here as you build them
+	r.GET("/urls/:code", h.GetShortURLInfo)
 	r.DELETE("/urls/:code", h.DeleteURL)
 	r.POST("/urls", h.CreateShortURL)
 	r.GET("/:code", h.RedirectToURL)
+}
+
+func (h *URLHandler) GetShortURLInfo(ctx *gin.Context) {
+	code := ctx.Param("code")
+	if code == "" {
+		respondWithError(ctx, fmt.Errorf("empty code param provided"))
+		return
+	}
+	shortURLInfo, err := h.service.GetURLInfo(ctx, code)
+
+	if err != nil {
+		respondWithError(ctx, err)
+		return
+	}
+	respondWithSuccess(ctx, 200, shortURLInfo)
 }
 
 func (h *URLHandler) ListURLs(ctx *gin.Context) {
