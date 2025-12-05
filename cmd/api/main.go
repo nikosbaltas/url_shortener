@@ -62,10 +62,12 @@ func main() {
 	store := database.New(connPool)
 	urlService := service.NewURLService(store, sf, redisClient)
 	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL)
+	healthHandler := handler.NewHealthHandler(connPool, redisClient)
 
 	gin.SetMode(cfg.GinMode)
 	r := gin.Default()
 
+	healthHandler.RegisterRoutes(r)
 	urlHandler.RegisterRoutes(r)
 
 	srv := &http.Server{

@@ -33,6 +33,7 @@ func (h *URLHandler) RegisterRoutes(r *gin.Engine) {
 	r.GET("/:code", h.RedirectToURL)
 }
 
+
 func (h *URLHandler) GetShortURLInfo(ctx *gin.Context) {
 	code := ctx.Param("code")
 	if code == "" {
