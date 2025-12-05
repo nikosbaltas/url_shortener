@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,10 +18,16 @@ type URLService struct {
 	db        *database.Queries
 	snowflake *snowflake.Generator
 	cache     *cache.RedisClient
+	logger    *slog.Logger
 }
 
-func NewURLService(db *database.Queries, sf *snowflake.Generator, cache *cache.RedisClient) *URLService {
-	return &URLService{db: db, snowflake: sf, cache: cache}
+func NewURLService(db *database.Queries, sf *snowflake.Generator, cache *cache.RedisClient, logger *slog.Logger) *URLService {
+	return &URLService{
+		db:        db,
+		snowflake: sf,
+		cache:     cache,
+		logger:    logger,
+	}
 }
 
 func (s *URLService) ListURLs(ctx context.Context, params database.ListUrlsParams) ([]database.ShortUrl, error) {
@@ -65,7 +71,9 @@ func (s *URLService) ShortenURL(ctx context.Context, longURL string) (database.S
 	}
 
 	if cacheErr := s.cache.SetPartialURL(ctx, partialShortUrl); cacheErr != nil {
-		log.Printf("[WARN] Failed to cache shortened URL (shortCode=%s): %v", shortenedObj.ShortCode, cacheErr)
+		s.logger.Warn("Failed to cache shortened URL",
+			"short_code", shortenedObj.ShortCode,
+			"error", cacheErr)
 	}
 
 	return shortenedObj, nil
@@ -75,7 +83,9 @@ func (s *URLService) GetLongURL(ctx context.Context, shortCode string) (database
 	// Try cache first
 	cachedURL, cacheErr := s.cache.GetPartialURL(ctx, shortCode)
 	if cacheErr != nil {
-		log.Printf("[WARN] Cache lookup failed (shortCode=%s): %v", shortCode, cacheErr)
+		s.logger.Warn("Cache lookup failed",
+			"short_code", shortCode,
+			"error", cacheErr)
 	}
 
 	if cachedURL.ShortCode != "" {
@@ -115,7 +125,9 @@ func (s *URLService) GetLongURL(ctx context.Context, shortCode string) (database
 	}
 
 	if cacheErr := s.cache.SetPartialURL(ctx, partialURL); cacheErr != nil {
-		log.Printf("[WARN] Failed to cache URL (shortCode=%s): %v", shortCode, cacheErr)
+		s.logger.Warn("Failed to cache URL",
+			"short_code", shortCode,
+			"error", cacheErr)
 	}
 
 	return obj, nil
@@ -153,7 +165,9 @@ func (s *URLService) DeleteURL(ctx context.Context, shortCode string) error {
 
 	// Invalidate cache
 	if _, cacheErr := s.cache.DeleteURL(ctx, shortCode); cacheErr != nil {
-		log.Printf("[WARN] Failed to invalidate cache (shortCode=%s): %v", shortCode, cacheErr)
+		s.logger.Warn("Failed to invalidate cache",
+			"short_code", shortCode,
+			"error", cacheErr)
 	}
 
 	return nil

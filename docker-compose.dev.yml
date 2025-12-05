@@ -1,6 +1,36 @@
 version: '3.8'
 
 services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: url_shortener_backend_dev
+    environment:
+      DB_SOURCE: postgres://postgres:postgres@postgres:5432/urlshortener?sslmode=disable
+      SERVER_PORT: :8000
+      GIN_MODE: debug
+      LOG_LEVEL: debug
+      NODE_ID: 0
+      BASE_URL: http://localhost:8000/
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: 0
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount source code for hot reload
+      - .:/app
+      # Exclude tmp directory (Air build artifacts)
+      - /app/tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - url_shortener_network
+
   postgres:
     image: postgres:17
     container_name: url_shortener_db
@@ -12,6 +42,8 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - url_shortener_network
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
@@ -26,6 +58,8 @@ services:
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
+    networks:
+      - url_shortener_network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -35,3 +69,7 @@ services:
 volumes:
   postgres_data:
   redis_data:
+
+networks:
+  url_shortener_network:
+    driver: bridge

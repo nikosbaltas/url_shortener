@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,15 +20,49 @@ import (
 	"github.com/nikosbaltas/url-shortener/internal/snowflake"
 )
 
+func parseLogLevel(level string) slog.Level {
+	switch strings.ToLower(level) {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
 func main() {
 	cfg, err := config.LoadConfig(".")
 	if err != nil {
-		log.Fatal("cannot load config", err)
+		slog.Error("Failed to load config", "error", err)
+		os.Exit(1)
 	}
+
+	// Setup structured logger
+	logLevel := parseLogLevel(cfg.LogLevel)
+	var logger *slog.Logger
+
+	if cfg.GinMode == "release" {
+		logger = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+			Level: logLevel,
+		}))
+	} else {
+		logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+			Level: logLevel,
+		}))
+	}
+	slog.SetDefault(logger)
+
+	logger.Info("Logger initialized", "level", cfg.LogLevel, "mode", cfg.GinMode)
 
 	connPool, err := pgxpool.New(context.Background(), cfg.DBSource)
 	if err != nil {
-		log.Fatal("cannot connect to db", err)
+		logger.Error("Failed to connect to database", "error", err)
+		os.Exit(1)
 	}
 	defer connPool.Close()
 
@@ -35,9 +70,10 @@ func main() {
 	defer cancel()
 
 	if err := connPool.Ping(ctx); err != nil {
-		log.Fatal("cannot ping db", err)
+		logger.Error("Failed to ping database", "error", err)
+		os.Exit(1)
 	}
-	log.Println("Succesfully connected to database")
+	logger.Info("Successfully connected to database")
 
 	redisContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	redisClient := cache.NewRedisClient(cache.Config{
@@ -49,19 +85,21 @@ func main() {
 	defer redisClient.Close()
 
 	if err := redisClient.Ping(redisContext); err != nil {
-		log.Fatal("cannot ping redis", err)
+		logger.Error("Failed to ping Redis", "error", err)
+		os.Exit(1)
 	}
-	log.Println("Succesfully initialized redis client")
+	logger.Info("Successfully connected to Redis", "addr", cfg.RedisAddr)
 
 	sf, err := snowflake.NewGenerator(cfg.NodeId)
 	if err != nil {
-		log.Fatal("cannot create snowflake generator", err)
+		logger.Error("Failed to create snowflake generator", "error", err, "node_id", cfg.NodeId)
+		os.Exit(1)
 	}
-	log.Println("Snowflake generator initialized")
+	logger.Info("Snowflake generator initialized", "node_id", cfg.NodeId)
 
 	store := database.New(connPool)
-	urlService := service.NewURLService(store, sf, redisClient)
-	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL)
+	urlService := service.NewURLService(store, sf, redisClient, logger)
+	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL, logger)
 	healthHandler := handler.NewHealthHandler(connPool, redisClient)
 
 	gin.SetMode(cfg.GinMode)
@@ -80,9 +118,10 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("Starting server on %s", cfg.ServerPort)
+		logger.Info("Starting server", "addr", cfg.ServerPort)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed to start: %v", err)
+			logger.Error("Server failed to start", "error", err)
+			os.Exit(1)
 		}
 	}()
 
@@ -91,16 +130,17 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Shutting down server...")
+	logger.Info("Shutting down server gracefully...")
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(),
 		30*time.Second)
 	defer shutdownCancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatal("Server forced to shutdown:", err)
+		logger.Error("Server forced to shutdown", "error", err)
+		os.Exit(1)
 	}
 
-	log.Println("Server exited properly")
+	logger.Info("Server exited properly")
 
 }

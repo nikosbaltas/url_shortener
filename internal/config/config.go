@@ -6,6 +6,7 @@ type Config struct {
 	DBSource      string `mapstructure:"DB_SOURCE"`
 	ServerPort    string `mapstructure:"SERVER_PORT"`
 	GinMode       string `mapstructure:"GIN_MODE"`
+	LogLevel      string `mapstructure:"LOG_LEVEL"`
 	NodeId        int64  `mapstructure:"NODE_ID"`
 	BaseURL       string `mapstructure:"BASE_URL"`
 	RedisAddr     string `mapstructure:"REDIS_ADDR"`

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 type URLHandler struct {
 	service *service.URLService
 	baseURL string
+	logger  *slog.Logger
 }
 
 type CreateURLRequest struct {
@@ -21,8 +23,12 @@ type CreateURLRequest struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-func NewURLHandler(service *service.URLService, baseURL string) *URLHandler {
-	return &URLHandler{service: service, baseURL: baseURL}
+func NewURLHandler(service *service.URLService, baseURL string, logger *slog.Logger) *URLHandler {
+	return &URLHandler{
+		service: service,
+		baseURL: baseURL,
+		logger:  logger,
+	}
 }
 
 func (h *URLHandler) RegisterRoutes(r *gin.Engine) {
@@ -103,7 +109,11 @@ func (h *URLHandler) RedirectToURL(ctx *gin.Context) {
 	go func() {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = h.service.IncrementClickCount(bgCtx, code)
+		if err := h.service.IncrementClickCount(bgCtx, code); err != nil {
+			h.logger.Warn("Failed to increment click count",
+				"short_code", code,
+				"error", err)
+		}
 	}()
 
 	ctx.Redirect(http.StatusFound, url.LongUrl)
