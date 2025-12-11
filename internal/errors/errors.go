@@ -10,6 +10,7 @@ const (
 	ErrCodeDatabase      = "DATABASE_ERROR"
 	ErrCodeInternal      = "INTERNAL_ERROR"
 	ErrCodeInvalidInput  = "INVALID_INPUT"
+	ErrCodeConflict      = "CONFLICT"
 )
 
 // NotFoundError represents a resource not found error
@@ -117,5 +118,22 @@ func NewInternalError(message string, err error) *InternalError {
 		Code:    ErrCodeInternal,
 		Message: message,
 		Err:     err,
+	}
+}
+
+// ConflictError represents a resource conflict error (e.g., duplicate short code)
+type ConflictError struct {
+	Code    string
+	Message string
+}
+
+func (e *ConflictError) Error() string {
+	return e.Message
+}
+
+func NewConflictError(message string) *ConflictError {
+	return &ConflictError{
+		Code:    ErrCodeConflict,
+		Message: message,
 	}
 }

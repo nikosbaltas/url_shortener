@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const batchIncrementClickCounts = `-- name: BatchIncrementClickCounts :exec
+UPDATE short_urls
+SET click_count = click_count + data.count
+FROM (SELECT unnest($1::text[]) AS short_code, unnest($2::bigint[]) AS count) AS data
+WHERE short_urls.short_code = data.short_code
+`
+
+type BatchIncrementClickCountsParams struct {
+	Column1 []string `json:"column_1"`
+	Column2 []int64  `json:"column_2"`
+}
+
+func (q *Queries) BatchIncrementClickCounts(ctx context.Context, arg BatchIncrementClickCountsParams) error {
+	_, err := q.db.Exec(ctx, batchIncrementClickCounts, arg.Column1, arg.Column2)
+	return err
+}
+
 const createShortUrl = `-- name: CreateShortUrl :one
 INSERT INTO short_urls (
     short_code,
@@ -71,6 +88,25 @@ func (q *Queries) GetUrlByCode(ctx context.Context, shortCode string) (ShortUrl,
 	return i, err
 }
 
+const getUrlById = `-- name: GetUrlById :one
+SELECT id, short_code, long_url, created_at, expires_at, click_count FROM short_urls
+WHERE id = $1 LIMIT 1
+`
+
+func (q *Queries) GetUrlById(ctx context.Context, id int64) (ShortUrl, error) {
+	row := q.db.QueryRow(ctx, getUrlById, id)
+	var i ShortUrl
+	err := row.Scan(
+		&i.ID,
+		&i.ShortCode,
+		&i.LongUrl,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.ClickCount,
+	)
+	return i, err
+}
+
 const incrementClickCount = `-- name: IncrementClickCount :exec
 UPDATE short_urls
 SET click_count = click_count + 1
@@ -118,4 +154,30 @@ func (q *Queries) ListUrls(ctx context.Context, arg ListUrlsParams) ([]ShortUrl,
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateUrl = `-- name: UpdateUrl :exec
+UPDATE short_urls
+SET
+    short_code = COALESCE($2, short_code),
+    long_url = COALESCE($3, long_url),
+    expires_at = COALESCE($4, expires_at)
+WHERE id = $1
+`
+
+type UpdateUrlParams struct {
+	ID        int64              `json:"id"`
+	ShortCode pgtype.Text        `json:"short_code"`
+	LongUrl   pgtype.Text        `json:"long_url"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) UpdateUrl(ctx context.Context, arg UpdateUrlParams) error {
+	_, err := q.db.Exec(ctx, updateUrl,
+		arg.ID,
+		arg.ShortCode,
+		arg.LongUrl,
+		arg.ExpiresAt,
+	)
+	return err
 }

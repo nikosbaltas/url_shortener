@@ -78,6 +78,56 @@ GET /urls
 DELETE /urls/:code
 ```
 
+### Update URL
+
+Update one or more fields of an existing URL by ID. All fields are optional - only provide the fields you want to update.
+
+```bash
+PUT /urls/:id
+Content-Type: application/json
+
+{
+  "short_code": "custom123",      // Optional: Update the short code
+  "long_url": "https://...",      // Optional: Update the destination URL
+  "expires_at": "2025-12-20T..."  // Optional: Update expiration time
+}
+```
+
+**Validation Rules for `short_code`:**
+- Must be 1-10 characters
+- Alphanumeric only (0-9, a-z, A-Z)
+- Cannot use reserved words: `urls`, `health`, `api`, `admin`
+- Must be unique (returns 409 Conflict if duplicate)
+
+**Example:**
+
+```bash
+# Update only the long URL
+curl -X PUT http://localhost:8000/urls/161224 \
+  -H "Content-Type: application/json" \
+  -d '{"long_url": "https://example.com/updated"}'
+
+# Update the short code
+curl -X PUT http://localhost:8000/urls/161224 \
+  -H "Content-Type: application/json" \
+  -d '{"short_code": "mycode123"}'
+
+# Update multiple fields
+curl -X PUT http://localhost:8000/urls/161224 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "short_code": "new123",
+    "long_url": "https://example.com/new",
+    "expires_at": "2025-12-20T10:00:00Z"
+  }'
+```
+
+### Get URL Info by ID
+
+```bash
+GET /urls/:id
+```
+
 ### Health Check
 
 ```bash
@@ -105,5 +155,5 @@ Set these environment variables in `.env`:
 ## Future Enhancements
 
 - **Rate Limiting** - Prevent abuse with per-IP request throttling
-- **Custom Short Codes** - Allow users to specify their own aliases
 - **Authentication** - User accounts and private URL management
+- **Analytics Dashboard** - Detailed click analytics and statistics

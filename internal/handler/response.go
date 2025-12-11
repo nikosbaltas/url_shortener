@@ -50,6 +50,13 @@ func respondWithError(ctx *gin.Context, err error) {
 				Message: e.Message,
 			},
 		})
+	case *appErrors.ConflictError:
+		ctx.JSON(http.StatusConflict, ErrorResponse{
+			Error: ErrorDetail{
+				Code:    e.Code,
+				Message: e.Message,
+			},
+		})
 	case *appErrors.DatabaseError:
 		ctx.JSON(http.StatusInternalServerError, ErrorResponse{
 			Error: ErrorDetail{
