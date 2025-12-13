@@ -1,21 +1,23 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nikosbaltas/url-shortener/internal/aggregator"
 	"github.com/nikosbaltas/url-shortener/internal/database"
 	"github.com/nikosbaltas/url-shortener/internal/service"
+	"github.com/nikosbaltas/url-shortener/internal/utils"
 )
 
 type URLHandler struct {
-	service *service.URLService
-	baseURL string
-	logger  *slog.Logger
+	service         *service.URLService
+	baseURL         string
+	logger          *slog.Logger
+	clickAggregator aggregator.ClickAggregator
 }
 
 type CreateURLRequest struct {
@@ -23,11 +25,18 @@ type CreateURLRequest struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-func NewURLHandler(service *service.URLService, baseURL string, logger *slog.Logger) *URLHandler {
+type UpdateURLRequest struct {
+	ShortCode *string    `json:"short_code,omitempty"`
+	LongURL   *string    `json:"long_url,omitempty" binding:"omitempty,url"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+func NewURLHandler(service *service.URLService, baseURL string, logger *slog.Logger, clickAggregator aggregator.ClickAggregator) *URLHandler {
 	return &URLHandler{
-		service: service,
-		baseURL: baseURL,
-		logger:  logger,
+		service:         service,
+		baseURL:         baseURL,
+		logger:          logger,
+		clickAggregator: clickAggregator,
 	}
 }
 
@@ -36,9 +45,9 @@ func (h *URLHandler) RegisterRoutes(r *gin.Engine) {
 	r.GET("/urls/:code", h.GetShortURLInfo)
 	r.DELETE("/urls/:code", h.DeleteURL)
 	r.POST("/urls", h.CreateShortURL)
+	r.PUT("/urls/:id", h.UpdateURL)
 	r.GET("/:code", h.RedirectToURL)
 }
-
 
 func (h *URLHandler) GetShortURLInfo(ctx *gin.Context) {
 	code := ctx.Param("code")
@@ -105,16 +114,8 @@ func (h *URLHandler) RedirectToURL(ctx *gin.Context) {
 		return
 	}
 
-	// Increment click count asynchronously (don't block redirect)
-	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := h.service.IncrementClickCount(bgCtx, code); err != nil {
-			h.logger.Warn("Failed to increment click count",
-				"short_code", code,
-				"error", err)
-		}
-	}()
+	// Increment click count via aggregator (non-blocking, batched)
+	h.clickAggregator.Increment(code)
 
 	ctx.Redirect(http.StatusFound, url.LongUrl)
 }
@@ -130,3 +131,78 @@ func (h *URLHandler) DeleteURL(ctx *gin.Context) {
 
 	respondWithSuccess(ctx, http.StatusOK, gin.H{"message": "Shortened URL deleted successfully"})
 }
+
+func (h *URLHandler) UpdateURL(ctx *gin.Context) {
+	idParam := ctx.Param("id")
+	if idParam == "" {
+		ctx.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: ErrorDetail{
+				Code:    "INVALID_INPUT",
+				Message: "URL ID is required",
+			},
+		})
+		return
+	}
+
+	var id int64
+	if _, err := fmt.Sscanf(idParam, "%d", &id); err != nil {
+		ctx.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: ErrorDetail{
+				Code:    "INVALID_INPUT",
+				Message: "Invalid URL ID format",
+			},
+		})
+		return
+	}
+
+	var req UpdateURLRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: ErrorDetail{
+				Code:    "INVALID_INPUT",
+				Message: err.Error(),
+			},
+		})
+		return
+	}
+
+	// Validate that at least one field is provided for update
+	if req.ShortCode == nil && req.LongURL == nil && req.ExpiresAt == nil {
+		ctx.JSON(http.StatusBadRequest, ErrorResponse{
+			Error: ErrorDetail{
+				Code:    "INVALID_INPUT",
+				Message: "At least one field must be provided for update",
+			},
+		})
+		return
+	}
+
+	// Validate short_code format if provided
+	if req.ShortCode != nil {
+		if err := utils.ValidateShortCode(*req.ShortCode); err != nil {
+			ctx.JSON(http.StatusBadRequest, ErrorResponse{
+				Error: ErrorDetail{
+					Code:    "INVALID_INPUT",
+					Message: err.Error(),
+				},
+			})
+			return
+		}
+	}
+
+	err := h.service.UpdateURL(ctx.Request.Context(), id, req.ShortCode, req.LongURL, req.ExpiresAt)
+	if err != nil {
+		respondWithError(ctx, err)
+		return
+	}
+
+	// Fetch the updated URL to return in response
+	updatedURL, err := h.service.GetUrlInfoById(ctx.Request.Context(), int(id))
+	if err != nil {
+		respondWithError(ctx, err)
+		return
+	}
+
+	respondWithSuccess(ctx, http.StatusOK, updatedURL)
+}
+

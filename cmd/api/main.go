@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nikosbaltas/url-shortener/internal/aggregator"
 	"github.com/nikosbaltas/url-shortener/internal/cache"
 	"github.com/nikosbaltas/url-shortener/internal/config"
 	"github.com/nikosbaltas/url-shortener/internal/database"
@@ -59,7 +60,20 @@ func main() {
 
 	logger.Info("Logger initialized", "level", cfg.LogLevel, "mode", cfg.GinMode)
 
-	connPool, err := pgxpool.New(context.Background(), cfg.DBSource)
+	poolConfig, err := pgxpool.ParseConfig(cfg.DBSource)
+	if err != nil {
+		logger.Error("Failed to parse database config", "error", err)
+		os.Exit(1)
+	}
+
+	// Configure connection pool for high concurrency
+	poolConfig.MaxConns = 100
+	poolConfig.MinConns = 100
+	poolConfig.MaxConnLifetime = 30 * time.Minute
+	poolConfig.MaxConnIdleTime = 5 * time.Minute
+	poolConfig.HealthCheckPeriod = 1 * time.Minute
+
+	connPool, err := pgxpool.NewWithConfig(context.Background(), poolConfig)
 	if err != nil {
 		logger.Error("Failed to connect to database", "error", err)
 		os.Exit(1)
@@ -73,7 +87,9 @@ func main() {
 		logger.Error("Failed to ping database", "error", err)
 		os.Exit(1)
 	}
-	logger.Info("Successfully connected to database")
+	logger.Info("Successfully connected to database",
+		"max_conns", poolConfig.MaxConns,
+		"min_conns", poolConfig.MinConns)
 
 	redisContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	redisClient := cache.NewRedisClient(cache.Config{
@@ -99,7 +115,15 @@ func main() {
 
 	store := database.New(connPool)
 	urlService := service.NewURLService(store, sf, redisClient, logger)
-	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL, logger)
+
+	clickAggregator := aggregator.NewClickAggregator(
+		urlService,
+		5*time.Second,
+		logger,
+	)
+	clickAggregator.Start(context.Background())
+
+	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL, logger, clickAggregator)
 	healthHandler := handler.NewHealthHandler(connPool, redisClient)
 
 	gin.SetMode(cfg.GinMode)
@@ -139,6 +163,14 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("Server forced to shutdown", "error", err)
 		os.Exit(1)
+	}
+
+	// Stop the click aggregator and perform final flush
+	logger.Info("Stopping click aggregator...")
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stopCancel()
+	if err := clickAggregator.Stop(stopCtx); err != nil {
+		logger.Error("Failed to stop click aggregator", "error", err)
 	}
 
 	logger.Info("Server exited properly")

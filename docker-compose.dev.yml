@@ -21,7 +21,7 @@ services:
     volumes:
       # Mount source code for hot reload
       - .:/app
-      # Exclude tmp directory (Air build artifacts)
+      # Exclude air build artifacts
       - /app/tmp
     depends_on:
       postgres:
@@ -49,6 +49,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    command: postgres -c max_connections=200 -c shared_buffers=256MB -c work_mem=4MB
 
   redis:
     image: redis:7-alpine
